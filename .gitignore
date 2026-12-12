@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.FCBak
+*.bak
+*.tmp
+*.gcode
+*.bgcode
+*.jpg
+*.jpeg
+docs/digitized/rectified_*
+docs/digitized/key_overlay*
+.venv/
+.DS_Store
+Thumbs.db

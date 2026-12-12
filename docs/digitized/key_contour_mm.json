@@ -1,0 +1,24 @@
+{
+  "px_per_mm": 10.0,
+  "description": "Synthetic uncut ABUS key blank contour (zaготовка, 55.30 x 24.40 mm bow+blank blade, no bitting)",
+  "min_area_rect_length_mm": 55.30,
+  "min_area_rect_width_mm": 24.40,
+  "outer_contour_mm": [
+    [2.0, 0.0],
+    [26.2, 0.0],
+    [28.1, 2.0],
+    [28.1, 18.8],
+    [27.3, 21.5],
+    [25.2, 24.8],
+    [16.5, 25.0],
+    [16.5, 56.3],
+    [13.8, 60.1],
+    [9.2, 60.1],
+    [6.5, 56.3],
+    [6.5, 25.0],
+    [2.2, 24.8],
+    [0.0, 21.5],
+    [0.3, 18.8],
+    [0.3, 2.0]
+  ]
+}
