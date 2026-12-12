@@ -13,7 +13,7 @@ import numpy as np
 import trimesh
 from lxml import etree
 
-VERSION = "v4.3.0_2026-12-12"
+VERSION = "v4.4.0_2026-12-12"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RDIR = os.path.join(ROOT, "releases", VERSION)
 

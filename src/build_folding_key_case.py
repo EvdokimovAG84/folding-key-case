@@ -20,7 +20,7 @@ import Mesh
 import MeshPart
 import Part
 
-VERSION = "v4.3.0_2026-12-12"
+VERSION = "v4.4.0_2026-12-12"
 FONT_BOLD = r"C:\Windows\Fonts\arialbd.ttf"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JSON_PATH = os.path.join(ROOT, "docs", "digitized", "key_contour_mm.json")
@@ -206,30 +206,40 @@ def _wire_to_poly(w, defl=0.015):
     return Part.makePolygon(pts)
 
 
-def _make_poly_line_faces(text, font_path, height_mm):
-    """Convert TrueType text into discretized planar FreeCAD Faces (fast OCCT booleans)."""
-    chars = Part.makeWireString(text, font_path, height_mm, 0.0)
+def _make_poly_line_faces(text, font_path, height_mm, tracking_mm=0.30, thicken_mm=0.025, boost_dot_mm=0.56):
+    """Build 0.40mm-nozzle-hardened planar text faces:
+    - Positive tracking (>=0.22 mm) prevents first-layer inter-letter bridging;
+    - Arc-joined offset thickens strokes cleanly (>=0.47 mm) while keeping counters open (>=0.45 mm);
+    - Enlarges & spreads standalone umlaut dots (0.56 mm) + clears >=0.28 mm above U;
+    - Discretizes resulting contours to clean 12-micron polygons for crisp slicing & fast CSG.
+    """
+    chars = Part.makeWireString(text, font_path, height_mm, tracking_mm)
     all_faces = []
     for cw in chars:
         if not cw:
             continue
         faces_info = []
         for w in cw:
-            pw = _wire_to_poly(w)
-            if pw is None:
-                continue
-            f = Part.Face(pw)
+            f = Part.Face(w)
             if f.Area < 1e-5:
                 continue
             if f.normalAt(0, 0).z < 0:
-                pw = pw.reversed()
-                f = Part.Face(pw)
-            faces_info.append((abs(f.Area), f, pw))
+                w = w.reversed()
+                f = Part.Face(w)
+            faces_info.append((abs(f.Area), f, w))
         faces_info.sort(key=lambda x: -x[0])
+        # Track glyph X center so small umlaut dots above a wide U can spread apart cleanly
+        char_cx = (cw[0].BoundBox.XMin + cw[0].BoundBox.XMax) / 2.0
+        if len(faces_info) > 1:
+            g_bb = FreeCAD.BoundBox()
+            for _, _, ww in faces_info:
+                g_bb.add(ww.BoundBox)
+            char_cx = (g_bb.XMin + g_bb.XMax) / 2.0
         used = [False] * len(faces_info)
         for i in range(len(faces_info)):
             if used[i]:
                 continue
+            used[i] = True
             outer_w, outer_f = faces_info[i][2], faces_info[i][1]
             holes = []
             for j in range(i + 1, len(faces_info)):
@@ -239,11 +249,50 @@ def _make_poly_line_faces(text, font_path, height_mm):
                 if outer_f.isInside(pt, 1e-4, False):
                     holes.append(faces_info[j][2].reversed())
                     used[j] = True
-            used[i] = True
             cf = Part.Face([outer_w] + holes) if holes else outer_f
             if cf.Area < 0 and holes:
                 cf = Part.Face([outer_w] + [h.reversed() for h in holes])
-            all_faces.append(cf)
+
+            bb = cf.BoundBox
+            if bb.YLength < 0.90 and not holes:
+                # Size dot to 0.56 mm and shift outward/upward so gap to U and sibling dot stays >=0.28 mm
+                cx = (bb.XMin + bb.XMax) / 2.0
+                cy = (bb.YMin + bb.YMax) / 2.0
+                scale = max(1.0, boost_dot_mm / min(bb.XLength, bb.YLength))
+                dx_out = 0.14 if cx >= char_cx else -0.14
+                dy_up = 0.24
+                m1 = FreeCAD.Matrix()
+                m1.move(-cx, -cy, 0)
+                m2 = FreeCAD.Matrix()
+                m2.scale(scale, scale, 1.0)
+                m3 = FreeCAD.Matrix()
+                m3.move(cx + dx_out, cy + dy_up, 0)
+                cf = cf.transformGeometry(m3 * m2 * m1)
+            elif abs(thicken_mm) > 1e-4:
+                cf = cf.makeOffset2D(thicken_mm, 0, False, False, True)
+
+            # Discretize outer & hole wires after offsetting so all arcs/splines become crisp polygons
+            f_res = cf.Faces[0] if cf.Faces else cf
+            pw_outer = _wire_to_poly(f_res.OuterWire, defl=0.012)
+            if pw_outer is None:
+                continue
+            outer_flat = Part.Face(pw_outer)
+            if outer_flat.normalAt(0, 0).z < 0:
+                pw_outer = pw_outer.reversed()
+            pw_holes = []
+            for hw in f_res.Wires:
+                if hw.isSame(f_res.OuterWire):
+                    continue
+                ph = _wire_to_poly(hw, defl=0.012)
+                if ph is not None:
+                    hf = Part.Face(ph)
+                    if hf.normalAt(0, 0).z > 0:
+                        ph = ph.reversed()
+                    pw_holes.append(ph)
+            poly_f = Part.Face([pw_outer] + pw_holes) if pw_holes else Part.Face(pw_outer)
+            if poly_f.Area < 0 and pw_holes:
+                poly_f = Part.Face([pw_outer] + [h.reversed() for h in pw_holes])
+            all_faces.append(poly_f)
     return all_faces
 
 
@@ -256,17 +305,18 @@ def build_lost_found_text_inlay(z_outer_bot, depth_mm=TEXT_INLAY_DEPTH):
         0, 0, -1, 0,
         0, 0, 0, 1,
     )
+    # All-caps open-counter German text (zero fragile ','/':' crumbs, max stroke width & clean PEI adhesion)
     line_specs = [
-        ("Falls Sie diesen", 2.75, 7.0),
-        ("Schl\u00fcssel gefunden", 2.75, 3.1),
-        ("haben, rufen Sie an:", 2.75, -0.8),
-        ("01516462254", 4.15, -6.4),
+        ("FALLS SIE DIESEN",      2.85, 0.36, 0.025,  7.3),
+        ("SCHL\u00dcSSEL FINDEN", 2.72, 0.30, 0.025,  2.8),
+        ("RUFEN SIE BITTE AN",    2.65, 0.26, 0.025, -1.1),
+        ("015164622504",          4.25, 0.22, 0.020, -6.7),
     ]
     solids = []
     y_center = 25.40
     z_local_start = -z_outer_bot - depth_mm
-    for txt, h, v_base in line_specs:
-        fs = _make_poly_line_faces(txt, FONT_BOLD, h)
+    for txt, h, track, th, v_base in line_specs:
+        fs = _make_poly_line_faces(txt, FONT_BOLD, h, tracking_mm=track, thicken_mm=th)
         comp = Part.makeCompound(fs)
         bb = comp.BoundBox
         u_shift = y_center - (bb.XMin + bb.XMax) / 2.0
